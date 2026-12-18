@@ -10,7 +10,7 @@
 /// The presenter deliberately retains its window for the whole app lifetime and
 /// never nils it on close. Closing the editor with the red window control leaves
 /// Desk Layouter running (the app keeps a lightweight menu-bar presence), so the
-/// next menu-bar click reuses the same window instead of creating a duplicate.
+/// next Open Editor request reuses the same window.
 @MainActor
 public final class EditorPresenter<Window: AnyObject> {
     private let makeWindow: () -> Window
@@ -31,7 +31,7 @@ public final class EditorPresenter<Window: AnyObject> {
         self.terminate = terminate
     }
 
-    /// The menu-bar click action: open the editor when it is closed, or focus and
+    /// Open the editor when it is closed, or focus and
     /// raise the existing one when it is already open. Never creates a second
     /// window. Returns the live window either way.
     @discardableResult

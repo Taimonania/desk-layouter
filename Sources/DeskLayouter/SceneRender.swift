@@ -33,7 +33,8 @@ enum SceneCatalog {
     /// Every catalog Scene, in a stable order. `--render-scene all` (and a bare
     /// `--render-scene`) renders each of these.
     static var all: [Scene] {
-        [whatsNew, editorTwoDisplays, editorSingleDisplay, editorLayoutCustom, updateReminderBoard, updateReminderSettings]
+        [whatsNew, editorTwoDisplays, editorSingleDisplay, editorLayoutCustom, updateReminderBoard, updateReminderSettings,
+         menuBarTwoDisplays, menuBarDefault, menuBarApplied, menuBarArranged]
     }
 
     /// The available Scene keys, for the unknown-key error message.
@@ -303,6 +304,87 @@ enum SceneCatalog {
         )
     }
 
+    static let menuBarTwoDisplays = menuBarScene(key: "menu-bar-two-displays")
+    static let menuBarDefault = menuBarScene(key: "menu-bar-default", empty: true)
+    static let menuBarApplied = menuBarScene(key: "menu-bar-applied", apply: true)
+    static let menuBarArranged = menuBarScene(key: "menu-bar-arranged", arrange: true)
+
+    private static func menuBarScene(
+        key: String,
+        empty: Bool = false,
+        apply: Bool = false,
+        arrange: Bool = false
+    ) -> Scene {
+        Scene(key: key, size: CGSize(width: 408, height: 650)) {
+            let builtIn = DisplayIdentity(colorSyncUUID: "SCENE-MENU-BUILTIN", lastKnownName: "Built-in Display")
+            let studio = DisplayIdentity(colorSyncUUID: "SCENE-MENU-STUDIO", lastKnownName: "Studio Display")
+            let topology = DisplayTopologySnapshot(
+                displaysHaveSeparateSpaces: true,
+                automaticallyRearrangesSpaces: false,
+                sections: [
+                    sceneSection(primary: builtIn, main: true, x: 0, desktops: ["B1", "B2", "B3"]),
+                    sceneSection(primary: studio, main: false, x: 1000, desktops: ["S1", "S2", "S3"]),
+                ]
+            )
+            let apps = ["Atlas", "Canvas", "Console", "Notes", "Orbit", "Pages"].map {
+                InstalledApplication(displayName: $0, bundleIdentifier: "example.scene.\($0.lowercased())", isRunning: true)
+            }
+            let scratch = FileManager.default.temporaryDirectory
+                .appendingPathComponent("scene-render-\(UUID().uuidString)", isDirectory: true)
+            let adapter = MenuSceneSpacesAdapter(topology: topology)
+            let windows = MenuSceneWindows()
+            let model = EditorModel(
+                spacesAdapter: adapter,
+                boardStateStore: BoardStateStore(fileURL: scratch.appendingPathComponent("board-state.json")),
+                presetLibraryStore: PresetLibraryStore(fileURL: scratch.appendingPathComponent("presets.json")),
+                applicationsProvider: MenuSceneApplications(catalog: apps),
+                windowArranger: WindowArranger(
+                    authorizer: MenuSceneAuthorization(),
+                    windowManipulator: windows,
+                    screenGeometry: MenuSceneGeometry()
+                )
+            )
+            model.refresh()
+            if !empty {
+                for (index, app) in apps.enumerated() {
+                    model.selectApplication(withBundleIdentifier: app.bundleIdentifier)
+                    model.selectNewAssignmentDisplay(uuid: ([3, 5].contains(index) ? studio : builtIn).colorSyncUUID)
+                    model.newAssignmentDesktopNumber = [2, 2, 2, 1, 1, 3][index]
+                    model.addAssignment()
+                    if index < 2 {
+                        model.setLayout(Layout(
+                            horizontalDivision: .halves,
+                            verticalDivision: .full,
+                            columnSpan: LayoutSpan(start: index, end: index),
+                            rowSpan: LayoutSpan(start: 0, end: 0)
+                        ), forBundleIdentifier: app.bundleIdentifier)
+                    }
+                }
+                _ = model.saveCurrentBoardAsPreset(named: "Focus")
+                assert(model.canApply && model.canArrange)
+            }
+            if apply {
+                model.apply()
+                assert(adapter.bindings == Dictionary(uniqueKeysWithValues: apps.enumerated().map {
+                    ($0.element.bundleIdentifier, ["B2", "B2", "B2", "S1", "B1", "S3"][$0.offset])
+                }))
+                assert(model.pendingChangeCount == 0 && !model.canApply)
+            }
+            if arrange {
+                model.arrange()
+                assert(Set(windows.frames.keys) == Set(apps.prefix(2).map(\.bundleIdentifier)))
+                assert(windows.frames[apps[0].bundleIdentifier] == CGRect(x: 0, y: 0, width: 500, height: 800))
+                assert(windows.frames[apps[1].bundleIdentifier] == CGRect(x: 500, y: 0, width: 500, height: 800))
+                assert(adapter.bindings.isEmpty && model.canApply)
+            }
+            return AnyView(MenuBarView(
+                model: model,
+                openEditor: {},
+                selectedDestination: DesktopAddress(display: builtIn, desktopNumber: 2)
+            ).background(Color(nsColor: .windowBackgroundColor)))
+        }
+    }
+
     /// One app to place on a fabricated Desktop while building an editor Scene.
     private struct Placement {
         let app: InstalledApplication
@@ -468,6 +550,75 @@ private struct SceneApplicationsProvider: InstalledApplicationsProviding {
     func applications() -> [InstalledApplication] { catalog }
 
     func icon(forBundleIdentifier bundleIdentifier: String) -> NSImage? { nil }
+}
+
+// These fakes deliberately own every Apply/Arrange dependency: rendering a menu
+// action's result must never write Spaces, restart Dock, prompt for AX, or move windows.
+private final class MenuSceneSpacesAdapter: SpacesAdapter {
+    let topology: DisplayTopologySnapshot
+    var bindings: [String: String] = [:]
+
+    init(topology: DisplayTopologySnapshot) { self.topology = topology }
+    func currentDisplayTopology() throws -> DisplayTopologySnapshot { topology }
+    func currentDesktopSnapshot() throws -> DesktopSnapshot {
+        let first = topology.sections[0]
+        return DesktopSnapshot(display: first.primaryDisplay, orderedDesktopUUIDs: first.orderedDesktopUUIDs)
+    }
+    func persistedDesktopUUIDs(for bundleIdentifiers: Set<String>) throws -> [String: String] {
+        bindings.filter { bundleIdentifiers.contains($0.key) }
+    }
+    func activeDesktopNumber() throws -> Int? { 2 }
+    func activeDesktopDestinations(in topology: DisplayTopologySnapshot) throws -> Set<DesktopAddress> {
+        Set(topology.sections.enumerated().map {
+            DesktopAddress(display: $0.element.primaryDisplay, desktopNumber: $0.offset == 0 ? 2 : 1)
+        })
+    }
+    func apply(managedBindings: [String: String], managedBundleIdentifiers: Set<String>, expectedSnapshot: DesktopSnapshot?) throws {
+        for key in managedBundleIdentifiers { bindings[key] = managedBindings[key] }
+    }
+    func apply(plan: AssignmentApplyPlan, expectedTopology: DisplayTopologySnapshot) throws {
+        precondition(expectedTopology == topology)
+        for key in plan.deletions { bindings.removeValue(forKey: key) }
+        bindings.merge(plan.updates) { _, new in new }
+    }
+}
+
+private struct MenuSceneAuthorization: AccessibilityAuthorizing {
+    func ensureTrusted(promptIfNeeded: Bool) -> Bool { true }
+}
+
+private final class MenuSceneWindows: WindowManipulating {
+    var frames: [String: CGRect] = [:]
+    func moveFrontmostStandardWindow(bundleIdentifier: String, toTopLeftFrame frame: CGRect) -> CGRect? {
+        frames[bundleIdentifier] = frame
+        return frame
+    }
+}
+
+private struct MenuSceneGeometry: ScreenGeometryProviding {
+    var activeVisibleFrame: CGRect? { CGRect(x: 0, y: 0, width: 1000, height: 800) }
+    var primaryDisplayHeight: CGFloat { 800 }
+}
+
+@MainActor
+private struct MenuSceneApplications: InstalledApplicationsProviding {
+    let catalog: [InstalledApplication]
+    func applications() -> [InstalledApplication] { catalog }
+    func icon(forBundleIdentifier bundleIdentifier: String) -> NSImage? {
+        guard let index = catalog.firstIndex(where: { $0.bundleIdentifier == bundleIdentifier }) else { return nil }
+        let colors: [NSColor] = [.systemBlue, .systemPink, .systemIndigo, .systemOrange]
+        let image = NSImage(size: NSSize(width: 64, height: 64))
+        image.lockFocus()
+        colors[index % colors.count].setFill()
+        NSBezierPath(roundedRect: NSRect(x: 2, y: 2, width: 60, height: 60), xRadius: 13, yRadius: 13).fill()
+        let letter = String(catalog[index].displayName.prefix(1)) as NSString
+        letter.draw(at: NSPoint(x: 20, y: 12), withAttributes: [
+            .font: NSFont.systemFont(ofSize: 34, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ])
+        image.unlockFocus()
+        return image
+    }
 }
 
 /// The hidden `--render-scene [key|all]` launch mode (issue #119). Launched with the

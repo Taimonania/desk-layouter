@@ -6,9 +6,15 @@ import DeskLayouterMacOS
 /// working copy has unsaved changes to the current one. Drives the protective
 /// "Update and Switch" / "Discard and Switch" / "Cancel" prompt.
 struct PendingPresetSwitch: Identifiable, Equatable {
+    enum Origin {
+        case editor
+        case menuBar
+    }
+
     let targetID: UUID
     let targetName: String
     let currentPresetName: String
+    let origin: Origin
 
     var id: UUID { targetID }
 }
@@ -224,6 +230,12 @@ final class EditorModel: ObservableObject {
     func icon(forBundleIdentifier bundleIdentifier: String) -> NSImage? {
         applicationPickerStore.icon(forBundleIdentifier: bundleIdentifier)
     }
+
+    func menuBarDisplayBounds(for display: DisplayIdentity) -> DisplayBounds? {
+        latestDisplayTopology?.section(containing: display)?.bounds
+    }
+
+    var hasAssignments: Bool { !board.configuration.managedApplications.isEmpty }
 
     /// Re-enumerates installed/running applications and re-reads the Desktop
     /// snapshot. Called on launch and whenever the editor is shown, so the
@@ -838,8 +850,9 @@ final class EditorModel: ObservableObject {
     /// three-way prompt instead of silently overwriting or discarding work.
     /// Re-selecting the already-selected Preset is a no-op, so a checkmarked row
     /// can never silently discard the working copy.
-    func selectPreset(id: UUID) {
-        guard id != selectedPresetID, presetLibrary.preset(for: id) != nil else { return }
+    func selectPreset(id: UUID, origin: PendingPresetSwitch.Origin = .editor) {
+        guard pendingPresetSwitch == nil, id != selectedPresetID,
+              let preset = presetLibrary.preset(for: id) else { return }
         switch PresetSwitch.decide(
             target: id,
             currentSelection: selectedPresetID,
@@ -851,8 +864,9 @@ final class EditorModel: ObservableObject {
         case let .confirm(currentPresetName):
             pendingPresetSwitch = PendingPresetSwitch(
                 targetID: id,
-                targetName: presetLibrary.preset(for: id)?.name ?? "",
-                currentPresetName: currentPresetName
+                targetName: preset.name,
+                currentPresetName: currentPresetName,
+                origin: origin
             )
         }
     }

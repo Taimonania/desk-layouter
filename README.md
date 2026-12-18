@@ -10,6 +10,9 @@ It lives in your menu bar and stays out of your way. Look for this icon:
 
 ![Desk Layouter menu-bar icon](docs/images/menubar-icon.png)
 
+Click the icon to load a Preset, preview its Desktops and window Layouts, or run
+**Arrange** and **Apply**. Use **Open Editor** to make changes.
+
 ## Install
 
 1. Download the latest **`.dmg`** from the [releases page](https://github.com/Taimonania/desk-layouter/releases/latest).
@@ -44,7 +47,7 @@ effect; a quick flicker of the Dock and menu bar is expected.
 ## Get started
 
 1. Install and launch Desk Layouter (see above).
-2. Click the menu-bar icon to open the editor.
+2. Click the menu-bar icon and choose **Open Editor**.
 3. Search for your apps and add each one to the Desktop you want it on.
 4. Click **Apply**. Your apps will now open there from now on.
 5. (Optional) Set a Layout for an app and click **Arrange** to position its window.
@@ -75,9 +78,8 @@ make test
 make test-desktop-placement
 ```
 
-The application bundle is written to `.build/Desk Layouter.app`. Desk Layouter runs as a
-menu-bar-only app; launching it opens the editor window automatically, and clicking its
-menu-bar icon opens or focuses that window. Closing the editor window leaves the app running.
+The application bundle is written to `.build/Desk Layouter.app`. Launching Desk Layouter
+opens the editor window. Closing the editor leaves the menu-bar app running.
 
 `make test` runs the assignment planner at its pure data boundary without reading or
 writing the live macOS Desktop store.
