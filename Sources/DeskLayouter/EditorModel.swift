@@ -231,8 +231,8 @@ final class EditorModel: ObservableObject {
         applicationPickerStore.icon(forBundleIdentifier: bundleIdentifier)
     }
 
-    func menuBarDisplayBounds(for display: DisplayIdentity) -> DisplayBounds? {
-        latestDisplayTopology?.section(containing: display)?.bounds
+    func menuBarDisplaySection(for display: DisplayIdentity) -> DisplayDesktopSectionSnapshot? {
+        latestDisplayTopology?.section(containing: display)
     }
 
     var hasAssignments: Bool { !board.configuration.managedApplications.isEmpty }

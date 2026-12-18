@@ -176,6 +176,21 @@ struct SceneRenderTestRunner {
             "pngs \(allResult.pngs), stderr \(allResult.stderr)"
         )
 
+        for key in ["menu-bar-many-presets-desktops", "menu-bar-disconnected-layouts"] {
+            let result = render(["--render-scene", key])
+            check(
+                "\(key) renders independently with fabricated saved Layouts",
+                result.code == 0 && result.pngs == ["\(key).png"]
+                    && pngByteSize(result.renderDir, "\(key).png") > 0,
+                "exit \(result.code), pngs \(result.pngs), stderr \(result.stderr)"
+            )
+            check(
+                "all includes \(key)",
+                allResult.pngs.contains("\(key).png") && pngByteSize(allResult.renderDir, "\(key).png") > 0,
+                "pngs \(allResult.pngs), stderr \(allResult.stderr)"
+            )
+        }
+
         // A bare --render-scene matches `all`.
         let bareResult = render(["--render-scene"])
         check("bare --render-scene exits 0", bareResult.code == 0, "exit \(bareResult.code)")
