@@ -34,7 +34,8 @@ enum SceneCatalog {
     /// `--render-scene`) renders each of these.
     static var all: [Scene] {
         [whatsNew, editorTwoDisplays, editorSingleDisplay, editorLayoutCustom, updateReminderBoard, updateReminderSettings,
-         menuBarTwoDisplays, menuBarDefault, menuBarApplied, menuBarArranged]
+         menuBarTwoDisplays, menuBarDefault, menuBarApplied, menuBarArranged,
+         menuBarManyPresetsDesktops, menuBarDisconnectedLayouts]
     }
 
     /// The available Scene keys, for the unknown-key error message.
@@ -309,6 +310,66 @@ enum SceneCatalog {
     static let menuBarApplied = menuBarScene(key: "menu-bar-applied", apply: true)
     static let menuBarArranged = menuBarScene(key: "menu-bar-arranged", arrange: true)
 
+    static let menuBarManyPresetsDesktops = menuBarSavedLayoutsScene(
+        key: "menu-bar-many-presets-desktops", disconnected: false
+    )
+    static let menuBarDisconnectedLayouts = menuBarSavedLayoutsScene(
+        key: "menu-bar-disconnected-layouts", disconnected: true
+    )
+
+    /// Exercises selector overflow and overlapping saved Layouts, including a
+    /// Display whose Assignments exist only in the saved board, not the topology.
+    private static func menuBarSavedLayoutsScene(key: String, disconnected: Bool) -> Scene {
+        Scene(key: key, size: CGSize(width: 408, height: 760)) {
+            let builtIn = DisplayIdentity(colorSyncUUID: "EXAMPLE-MENU-INTERNAL", lastKnownName: "Built-in Display")
+            let saved = DisplayIdentity(colorSyncUUID: "EXAMPLE-MENU-SAVED", lastKnownName: "Example Display")
+            let destination = disconnected ? saved : builtIn
+            let topology = DisplayTopologySnapshot(
+                displaysHaveSeparateSpaces: true,
+                automaticallyRearrangesSpaces: false,
+                sections: [sceneSection(primary: builtIn, main: true, x: 0, desktops: ["E1", "E2", "E3"], builtIn: true)]
+            )
+            let apps = ["Atlas", "Beacon", "Comet", "Delta", "Echo"].map {
+                InstalledApplication(displayName: $0, bundleIdentifier: "example.scene.\($0.lowercased())", isRunning: true)
+            }
+            let full = Layout(
+                horizontalDivision: .full, verticalDivision: .full,
+                columnSpan: LayoutSpan(start: 0, end: 0), rowSpan: LayoutSpan(start: 0, end: 0)
+            )
+            let board = BoardState(configuration: DeskLayouterConfiguration(
+                managedApplications: apps.enumerated().map { index, app in
+                    ManagedApplication(
+                        bundleIdentifier: app.bundleIdentifier, displayName: app.displayName,
+                        display: destination, desktopNumber: [1, 1, 1, 2, 3][index], layout: full
+                    )
+                }
+            ))
+            let scratch = FileManager.default.temporaryDirectory
+                .appendingPathComponent("scene-render-\(UUID().uuidString)", isDirectory: true)
+            let boardStore = BoardStateStore(fileURL: scratch.appendingPathComponent("board-state.json"))
+            try! boardStore.save(board)
+            let model = EditorModel(
+                spacesAdapter: MenuSceneSpacesAdapter(topology: topology),
+                boardStateStore: boardStore,
+                presetLibraryStore: PresetLibraryStore(fileURL: scratch.appendingPathComponent("presets.json")),
+                applicationsProvider: MenuSceneApplications(catalog: apps),
+                windowArranger: WindowArranger(
+                    authorizer: MenuSceneAuthorization(), windowManipulator: MenuSceneWindows(),
+                    screenGeometry: MenuSceneGeometry()
+                )
+            )
+            model.refresh()
+            for name in ["Morning Focus", "Project Build", "Reading Desk", "Weekly Plan"] {
+                precondition(model.saveCurrentBoardAsPreset(named: name) == nil)
+            }
+            precondition(model.presets.count >= 4)
+            return AnyView(MenuBarView(
+                model: model, openEditor: {},
+                selectedDestination: DesktopAddress(display: destination, desktopNumber: 1)
+            ).background(Color(nsColor: .windowBackgroundColor)))
+        }
+    }
+
     private static func menuBarScene(
         key: String,
         empty: Bool = false,
@@ -322,7 +383,7 @@ enum SceneCatalog {
                 displaysHaveSeparateSpaces: true,
                 automaticallyRearrangesSpaces: false,
                 sections: [
-                    sceneSection(primary: builtIn, main: true, x: 0, desktops: ["B1", "B2", "B3"]),
+                    sceneSection(primary: builtIn, main: true, x: 0, desktops: ["B1", "B2", "B3"], builtIn: true),
                     sceneSection(primary: studio, main: false, x: 1000, desktops: ["S1", "S2", "S3"]),
                 ]
             )
@@ -474,13 +535,15 @@ enum SceneCatalog {
         primary: DisplayIdentity,
         main: Bool,
         x: Double,
-        desktops: [String]
+        desktops: [String],
+        builtIn: Bool = false
     ) -> DisplayDesktopSectionSnapshot {
         DisplayDesktopSectionSnapshot(
             primaryDisplay: primary,
             memberDisplays: [primary],
             isMain: main,
-            bounds: DisplayBounds(x: x, y: 0, width: 1000, height: 800),
+            isBuiltIn: builtIn,
+            bounds: DisplayBounds(x: x, y: 0, width: 1000, height: builtIn ? 625 : 800),
             orderedDesktopUUIDs: desktops
         )
     }

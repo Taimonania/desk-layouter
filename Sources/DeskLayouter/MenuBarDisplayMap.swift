@@ -14,43 +14,55 @@ struct MenuBarDisplayMap: View {
         } ?? [:])
     }
 
-    private var assignedDisplays: [DisplayBoardSection] {
-        model.displaySections.filter { !choices(for: $0).isEmpty }
+    private struct MapDisplay: Identifiable {
+        let display: DisplayIdentity
+        let displayName: String
+        let columns: [DesktopColumn]
+        let unavailableDesktops: Set<Int>
+        let isUnavailable: Bool
+        let isMain: Bool
+
+        var id: String { display.colorSyncUUID.lowercased() }
+    }
+
+    private var displays: [MapDisplay] {
+        model.displaySections.compactMap { section in
+            let columns = section.availableColumns.filter { !$0.cards.isEmpty }
+                + section.unavailableDesktops.map { DesktopColumn(number: $0.desktopNumber, cards: $0.cards) }
+            guard columns.contains(where: { !$0.cards.isEmpty }) else { return nil }
+            return MapDisplay(
+                display: section.display, displayName: section.displayName, columns: columns.sorted { $0.number < $1.number },
+                unavailableDesktops: Set(section.unavailableDesktops.map(\.desktopNumber)),
+                isUnavailable: false, isMain: section.isMain
+            )
+        } + model.unavailableDisplaySections.map { section in
+            let grouped = Dictionary(grouping: section.cards, by: \.desktopNumber)
+            return MapDisplay(
+                display: section.display, displayName: section.displayName,
+                columns: grouped.keys.sorted().map { DesktopColumn(number: $0, cards: grouped[$0, default: []]) },
+                unavailableDesktops: [], isUnavailable: true, isMain: false
+            )
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if assignedDisplays.isEmpty && model.unavailableDisplaySections.isEmpty {
+        Group {
+            if displays.isEmpty {
                 Text("No Display destinations available")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 48)
             } else {
-                if !assignedDisplays.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: 12) {
-                            ForEach(assignedDisplays) { section in
-                                display(section)
-                                    .frame(width: displayWidth)
-                            }
-                        }
-                        .padding(10)
-                    }
-                    .background(Color.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                }
-
-                ForEach(model.unavailableDisplaySections) { section in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Label("\(section.displayName) · Unavailable Display", systemImage: "display.trianglebadge.exclamationmark")
-                            .foregroundStyle(.secondary)
-                        let cardsByDesktop = Dictionary(grouping: section.cards, by: \.desktopNumber)
-                        ForEach(cardsByDesktop.keys.sorted(), id: \.self) { number in
-                            HStack(spacing: 5) {
-                                Text("Desktop \(number)")
-                                iconStrip(cardsByDesktop[number, default: []], context: "Unavailable Display")
-                            }
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(displays) { section in
+                            display(section)
+                                .frame(width: displayWidth)
                         }
                     }
+                    .padding(10)
                 }
+                .background(Color.indigo.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.indigo.opacity(0.14)) }
             }
         }
         .font(.system(size: 11))
@@ -59,29 +71,23 @@ struct MenuBarDisplayMap: View {
     }
 
     private var displayWidth: CGFloat {
-        let count = max(assignedDisplays.count, 1)
+        let count = max(displays.count, 1)
         let width = MenuBarView.width - 28
-        return max(146, (width - 20 - CGFloat(count - 1) * 12) / CGFloat(count))
+        return max(162, (width - 20 - CGFloat(count - 1) * 12) / CGFloat(count))
     }
 
-    private func choices(for section: DisplayBoardSection) -> [DesktopColumn] {
-        section.availableColumns.filter { !$0.cards.isEmpty }
-            + section.unavailableDesktops.map { DesktopColumn(number: $0.desktopNumber, cards: $0.cards) }
-    }
-
-    private func selection(in section: DisplayBoardSection) -> Int? {
-        let columns = choices(for: section)
-        if let selected = selectedDesktops[section.id], columns.contains(where: { $0.number == selected }) {
+    private func selection(in section: MapDisplay) -> Int? {
+        if let selected = selectedDesktops[section.id], section.columns.contains(where: { $0.number == selected }) {
             return selected
         }
-        return columns.first?.number
+        return section.columns.first(where: { !$0.cards.isEmpty })?.number ?? section.columns.first?.number
     }
 
-    private func display(_ section: DisplayBoardSection) -> some View {
-        let columns = choices(for: section)
+    private func display(_ section: MapDisplay) -> some View {
         let selected = selection(in: section)
-        let cards = columns.first(where: { $0.number == selected })?.cards ?? []
-        let unavailable = section.unavailableDesktops.contains { $0.desktopNumber == selected }
+        let cards = section.columns.first(where: { $0.number == selected })?.cards ?? []
+        let unavailableDesktop = selected.map { section.unavailableDesktops.contains($0) } ?? false
+        let aspect = aspectRatio(for: section)
         return VStack(spacing: 6) {
             Text(section.displayName)
                 .fontWeight(.semibold)
@@ -90,58 +96,48 @@ struct MenuBarDisplayMap: View {
                 .help(section.displayName + (section.isMain ? " · Main Display" : ""))
 
             VStack(spacing: 0) {
-                desktopPreview(cards: cards, unavailable: unavailable)
-                    .aspectRatio(aspectRatio(for: section), contentMode: .fit)
-                    .frame(maxHeight: 104)
-                    .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary.opacity(0.6), lineWidth: 3) }
-                Rectangle()
-                    .fill(Color.primary.opacity(0.4))
-                    .frame(width: 14, height: 5)
-                Capsule()
-                    .fill(Color.primary.opacity(0.4))
-                    .frame(width: 48, height: 3)
+                desktopPreview(cards: cards)
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .frame(maxHeight: 122)
+                    .padding(3)
+                    .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.indigo.opacity(0.65), lineWidth: 3) }
+                if model.menuBarDisplaySection(for: section.display)?.isBuiltIn == true {
+                    Capsule()
+                        .fill(Color.indigo.opacity(0.5))
+                        .frame(width: min(displayWidth, 122 * aspect + 12), height: 3)
+                        .padding(.top, 2)
+                } else {
+                    Rectangle()
+                        .fill(Color.indigo.opacity(0.5))
+                        .frame(width: 14, height: 5)
+                    Capsule()
+                        .fill(Color.indigo.opacity(0.5))
+                        .frame(width: 48, height: 3)
+                }
             }
-            .frame(height: 112, alignment: .bottom)
+            .frame(height: 136, alignment: .bottom)
 
-            if columns.count <= 2 {
-                HStack(spacing: 3) {
-                    ForEach(columns) { column in
-                        Button {
-                            selectedDesktops[section.id] = column.number
-                        } label: {
-                            Text("Desktop \(column.number)")
-                                .padding(.horizontal, 4)
-                                .frame(minHeight: 23)
-                                .background(selected == column.number ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 5)
-                                        .strokeBorder(selected == column.number ? Color.accentColor : Color.primary.opacity(0.12))
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(desktopTitle(column.number, in: section))
-                        .accessibilityAddTraits(selected == column.number ? [.isSelected] : [])
-                        .help("Preview \(desktopTitle(column.number, in: section)) on \(section.displayName)")
-                    }
-                }
-            } else {
-                Picker("Desktop on \(section.displayName)", selection: Binding(
-                    get: { selection(in: section) ?? columns[0].number },
-                    set: { selectedDesktops[section.id] = $0 }
-                )) {
-                    ForEach(columns) { column in
-                        Text(desktopTitle(column.number, in: section)).tag(column.number)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .controlSize(.small)
+            if section.isUnavailable {
+                Label("Unavailable Display", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .help("Saved Assignments and Layouts for \(section.displayName). This Display is unavailable.")
             }
 
-            if unavailable, let selected {
-                Text(desktopTitle(selected, in: section))
-                    .foregroundStyle(unavailable ? Color.orange : Color.secondary)
-                    .lineLimit(1)
+            MenuBarPillRows(alignment: .center, spacing: 4) {
+                ForEach(section.columns) { column in
+                    MenuBarPill(title: "Desktop \(column.number)", isSelected: selected == column.number) {
+                        selectedDesktops[section.id] = column.number
+                    }
+                    .accessibilityLabel(desktopTitle(column.number, in: section))
+                    .help("Preview \(desktopTitle(column.number, in: section)) on \(section.displayName)")
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            if unavailableDesktop, let selected {
+                Label("Unavailable Desktop \(selected)", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
             }
             let unpositioned = cards.filter { $0.layout?.isValid != true }
             if !unpositioned.isEmpty {
@@ -152,85 +148,104 @@ struct MenuBarDisplayMap: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(section.displayName)
+        .accessibilityLabel(section.displayName + (section.isUnavailable ? ", Unavailable Display" : ""))
     }
 
-    private func aspectRatio(for section: DisplayBoardSection) -> CGFloat {
-        guard let bounds = model.menuBarDisplayBounds(for: section.display),
+    private func aspectRatio(for section: MapDisplay) -> CGFloat {
+        guard !section.isUnavailable,
+              let bounds = model.menuBarDisplaySection(for: section.display)?.bounds,
               bounds.width > 0, bounds.height > 0 else { return 1.6 }
         return CGFloat(bounds.width / bounds.height)
     }
 
-    private func desktopTitle(_ number: Int, in section: DisplayBoardSection) -> String {
-        section.unavailableDesktops.contains(where: { $0.desktopNumber == number })
+    private func desktopTitle(_ number: Int, in section: MapDisplay) -> String {
+        section.unavailableDesktops.contains(number)
             ? "Unavailable Desktop \(number)"
-            : "Desktop \(number)"
+            : "Desktop \(number)" + (section.isUnavailable ? ", Unavailable Display" : "")
     }
 
-    private func desktopPreview(cards: [BoardCard], unavailable: Bool) -> some View {
-        let groups = layoutGroups(cards)
-        return GeometryReader { geometry in
-            let bounds = CGRect(origin: .zero, size: geometry.size)
-            let windows = groups.compactMap { group in
-                group.first?.layout.map { (frame: $0.targetFrame(in: bounds), cards: group) }
+    private struct PreviewWindow {
+        let card: BoardCard
+        let layoutFrame: CGRect
+        let frame: CGRect
+        let titleHeight: CGFloat
+        let iconInTitle: Bool
+    }
+
+    private func previewWindows(_ cards: [BoardCard], in bounds: CGRect) -> [PreviewWindow] {
+        let positioned = cards.compactMap { card -> (card: BoardCard, frame: CGRect)? in
+            guard let layout = card.layout, layout.isValid else { return nil }
+            let target = layout.targetFrame(in: bounds)
+            return (card, CGRect(x: target.minX, y: bounds.maxY - target.maxY, width: target.width, height: target.height))
+        }.sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
+        var windows: [PreviewWindow] = []
+        for (card, target) in positioned {
+            let overlapCount = positioned.count { $0.card.id != card.id && !target.intersection($0.frame).isEmpty }
+            let frame = target.insetBy(dx: min(2, target.width / 8), dy: min(2, target.height / 8))
+            let titleHeight = overlapCount == 0 ? min(5, frame.height) : min(20, frame.height / CGFloat(overlapCount + 1))
+            var top = frame.minY
+            // Reveal each app inside its assigned Layout; the outline retains the actual footprint.
+            for previous in windows where previous.frame.minX < frame.maxX && previous.frame.maxX > frame.minX {
+                if previous.frame.minY < top + titleHeight && previous.frame.minY + previous.titleHeight > top {
+                    top = previous.frame.minY + previous.titleHeight
+                }
             }
+            top = min(top, max(frame.minY, frame.maxY - titleHeight))
+            let inset: CGFloat = top > frame.minY ? min(4, frame.width / 8) : 0
+            let preview = CGRect(x: frame.minX + inset, y: top, width: frame.width - inset * 2, height: frame.maxY - top)
+            windows.append(PreviewWindow(card: card, layoutFrame: frame, frame: preview, titleHeight: titleHeight, iconInTitle: overlapCount > 0))
+        }
+        return windows
+    }
+
+    private func desktopPreview(cards: [BoardCard]) -> some View {
+        GeometryReader { geometry in
+            let windows = previewWindows(cards, in: CGRect(origin: .zero, size: geometry.size))
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.indigo.opacity(0.13))
-                if groups.isEmpty {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color.indigo.opacity(0.14))
+                if windows.isEmpty {
                     Text(cards.isEmpty ? "No Assignments" : "No Layouts")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 ForEach(windows.indices, id: \.self) { index in
-                    let frame = windows[index].frame
+                    let window = windows[index]
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.9))
-                        .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Color.indigo.opacity(0.45)) }
-                        .frame(width: frame.width, height: frame.height)
-                        .position(x: frame.midX, y: bounds.height - frame.midY)
+                        .strokeBorder(Color.indigo.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                        .frame(width: window.layoutFrame.width, height: window.layoutFrame.height)
+                        .position(x: window.layoutFrame.midX, y: window.layoutFrame.midY)
+                        .accessibilityHidden(true)
                 }
                 ForEach(windows.indices, id: \.self) { index in
                     let window = windows[index]
-                    layoutIcons(window.cards)
-                        .frame(width: window.frame.width, height: window.frame.height)
-                        .position(x: window.frame.midX, y: bounds.height - window.frame.midY)
-                }
-                if unavailable {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .padding(4)
-                        .accessibilityLabel("Unavailable Desktop")
+                    miniWindow(window)
+                        .frame(width: window.frame.width, height: window.frame.height, alignment: .top)
+                        .position(x: window.frame.midX, y: window.frame.midY)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .clipShape(RoundedRectangle(cornerRadius: 3))
         }
-        .help("Configured Layouts, not live windows. Overlapping Layouts remain overlapping.")
+        .help("Configured Layouts, not live windows. Overlapping windows use inset, stacked previews within their Layout outlines.")
     }
 
-    private func layoutGroups(_ cards: [BoardCard]) -> [[BoardCard]] {
-        var groups: [[BoardCard]] = []
-        for card in cards where card.layout?.isValid == true {
-            if let index = groups.firstIndex(where: { $0.first?.layout == card.layout }) {
-                groups[index].append(card)
-            } else {
-                groups.append([card])
-            }
-        }
-        return groups
-    }
-
-    private func layoutIcons(_ cards: [BoardCard]) -> some View {
-        GeometryReader { geometry in
-            let size = max(3, min(22, geometry.size.height - 4, (geometry.size.width - 4) / CGFloat(cards.count)))
-            HStack(spacing: 0) {
-                ForEach(cards) { card in
-                    appIcon(card, size: size, context: "Configured Layout")
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private func miniWindow(_ window: PreviewWindow) -> some View {
+        let card = window.card
+        let iconHeight = window.iconInTitle ? window.titleHeight : window.frame.height
+        let iconSize = min(window.iconInTitle ? 14 : 22, iconHeight * 0.8, window.frame.width * 0.8)
+        return ZStack(alignment: .top) {
+            Color(nsColor: .windowBackgroundColor)
+            Rectangle()
+                .fill(Color.indigo.opacity(0.13))
+                .frame(height: window.titleHeight)
+            appIcon(card, size: iconSize, context: "Configured Layout")
+                .frame(maxWidth: .infinity, maxHeight: window.iconInTitle ? window.titleHeight : .infinity)
         }
         .clipShape(RoundedRectangle(cornerRadius: 3))
+        .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Color.indigo.opacity(0.48)) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(card.presentedName), Desktop \(card.desktopNumber), Configured Layout\(card.isApplicationAvailable ? "" : ", application unavailable")")
+        .help("\(card.presentedName) · Desktop \(card.desktopNumber) · Configured Layout\(card.isApplicationAvailable ? "" : " · Application unavailable")")
     }
 
     private func iconStrip(_ cards: [BoardCard], context: String) -> some View {
