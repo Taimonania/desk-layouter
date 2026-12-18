@@ -6,6 +6,10 @@ highlights (newest first). The app bundles this file and shows the newest
 highlights on the first launch after an upgrade (the What's-New screen); the
 release pipeline derives each GitHub release's notes from the matching section.
 
+## 0.5.0 — 2026-12-18
+
+- **Presets in the menu bar**. Choose a Preset and browse the Desktops on each Display. App icons show where their windows are set to go. Run Arrange or Apply from the popover, or open the full editor.
+
 ## 0.4.2 — 2026-11-27
 
 - **No more stuck "unrecognized format" error**. If reading your Desktops failed once (for example right after plugging in a monitor), the red error used to stay on screen even after everything worked again. It now clears itself, and the board re-reads your Desktops shortly after a display change.
