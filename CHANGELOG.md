@@ -6,6 +6,10 @@ highlights (newest first). The app bundles this file and shows the newest
 highlights on the first launch after an upgrade (the What's-New screen); the
 release pipeline derives each GitHub release's notes from the matching section.
 
+## 0.5.1 — 2026-12-18
+
+- **Keep every choice in view**. Presets and Desktops stay as pills as the list grows. The preview shows each window with its app icon, including overlapping Layouts and saved Layouts on unavailable Displays.
+
 ## 0.5.0 — 2026-12-18
 
 - **Presets in the menu bar**. Choose a Preset and browse the Desktops on each Display. App icons show where their windows are set to go. Run Arrange or Apply from the popover, or open the full editor.
