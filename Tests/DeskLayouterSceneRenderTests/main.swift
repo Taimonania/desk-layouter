@@ -168,6 +168,14 @@ struct SceneRenderTestRunner {
             "pngs \(allResult.pngs)"
         )
 
+        check(
+            "all includes menu bar state and fake action-result Scenes",
+            ["menu-bar-two-displays", "menu-bar-default", "menu-bar-applied", "menu-bar-arranged"].allSatisfy {
+                allResult.pngs.contains("\($0).png") && pngByteSize(allResult.renderDir, "\($0).png") > 0
+            },
+            "pngs \(allResult.pngs), stderr \(allResult.stderr)"
+        )
+
         // A bare --render-scene matches `all`.
         let bareResult = render(["--render-scene"])
         check("bare --render-scene exits 0", bareResult.code == 0, "exit \(bareResult.code)")

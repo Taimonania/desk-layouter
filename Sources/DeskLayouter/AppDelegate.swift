@@ -8,9 +8,10 @@ import SwiftUI
 
 @MainActor
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
-    private let editorModel = EditorModel()
+    private let menuBarPopover = NSPopover()
+    private lazy var editorModel = EditorModel()
 
     // Keeps the badge subscription alive for the app's lifetime (issue #128).
     private var cancellables = Set<AnyCancellable>()
@@ -74,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate
-        application.run()
+        withExtendedLifetime(delegate) { application.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -82,6 +83,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // also declares LSUIElement in Info.plist, so the app stays a menu-bar
         // (accessory) presence with no Dock icon even though it opens a window.
         NSApplication.shared.setActivationPolicy(.accessory)
+        NSApp.mainMenu = Self.mainMenu()
+        installStatusItem()
+
+        if CommandLine.arguments.contains("--verify-menu-bar") {
+            // Let AppKit place the item without opening a window, touching the
+            // board, or starting the updater.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { [self] in
+                verifyMenuBar()
+            }
+            return
+        }
 
         // Automatic update *checking* stays always-on; whether an available update
         // *installs* on its own follows the user's persisted choice (issue #71),
@@ -107,21 +119,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updaterController.updater.checkForUpdatesInBackground()
         }
 
-        let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = statusItem.button {
-            button.image = Self.statusItemImage(badged: false)
-            button.toolTip = "Desk Layouter"
-            // The menu-bar icon keeps the editor as its primary entry point (issue
-            // #40): a left-click opens it, or focuses the existing window when it is
-            // already open. A right-click instead pops a small menu for app-level
-            // commands like "Check for Updates…" (issue #45), so both mouse-up
-            // events are routed through `statusItemClicked`.
-            button.target = self
-            button.action = #selector(statusItemClicked)
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        }
-        self.statusItem = statusItem
-
         // Drive the menu-bar badge from the same pending-update state the toast reads
         // (issue #128), so the two surfaces can never disagree. Badge visibility is a
         // property of that state alone — independent of the window's surface or of
@@ -139,9 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         startObservingDisplayReconfiguration()
 
-        // Launch opens the editor window automatically (issue #69). It is the same
-        // entry point as a menu-bar click, so the window the presenter retains is
-        // reused for the rest of the app's lifetime — no duplicate is ever created.
+        // Launch and the popover's Open Editor button use the same retained window.
         presenter.openOrFocusEditor()
     }
 
@@ -183,13 +178,108 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc
     private func statusItemClicked() {
-        // Left-click keeps the primary flow (open/focus the editor); right-click
-        // pops the menu that hosts app-level commands like "Check for Updates…".
         if NSApp.currentEvent?.type == .rightMouseUp {
+            menuBarPopover.performClose(nil)
             showStatusMenu()
         } else {
-            presenter.openOrFocusEditor()
+            toggleMenuBarPopover()
         }
+    }
+
+    private func installStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            button.image = Self.statusItemImage(badged: false)
+            button.toolTip = "Desk Layouter"
+            button.setAccessibilityLabel("Desk Layouter")
+            button.target = self
+            button.action = #selector(statusItemClicked)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        statusItem = item
+    }
+
+    private func verifyMenuBar() {
+        guard let statusItem, statusItem.isVisible,
+              let button = statusItem.button, button.window?.screen != nil,
+              button.image?.isTemplate == true,
+              button.action == #selector(statusItemClicked),
+              let edit = NSApp.mainMenu?.item(at: 1)?.submenu,
+              edit.item(withTitle: "Select All")?.keyEquivalent == "a",
+              edit.item(withTitle: "Copy")?.keyEquivalent == "c",
+              edit.item(withTitle: "Paste")?.keyEquivalent == "v" else {
+            FileHandle.standardError.write(Data("Menu-bar item or Edit shortcuts not available.\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+        print("Menu-bar item attached with template icon and Edit shortcuts.")
+        exit(EXIT_SUCCESS)
+    }
+
+    private func toggleMenuBarPopover() {
+        guard let button = statusItem?.button else { return }
+        if menuBarPopover.isShown {
+            menuBarPopover.performClose(nil)
+            return
+        }
+
+        editorModel.refresh()
+        if menuBarPopover.contentViewController == nil {
+            configureMenuBarPopover()
+        }
+        menuBarPopover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        menuBarPopover.contentViewController?.view.window?.makeKey()
+    }
+
+    private func configureMenuBarPopover() {
+        let view = MenuBarView(model: editorModel, openEditor: { [weak self] in
+            guard let self else { return }
+            self.menuBarPopover.performClose(nil)
+            self.presenter.openOrFocusEditor()
+        })
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak self] height in
+            self?.sizeMenuBarPopover(height: height)
+        }
+        let host = NSHostingController(rootView: view)
+        menuBarPopover.behavior = .transient
+        menuBarPopover.delegate = self
+        menuBarPopover.contentViewController = host
+        sizeMenuBarPopover(height: host.sizeThatFits(in: NSSize(
+            width: MenuBarView.width,
+            height: CGFloat.greatestFiniteMagnitude
+        )).height)
+    }
+
+    private func sizeMenuBarPopover(height: CGFloat) {
+        let size = NSSize(width: MenuBarView.width, height: height.rounded(.up))
+        if height > 0, menuBarPopover.contentSize != size {
+            menuBarPopover.contentSize = size
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if editorModel.pendingPresetSwitch?.origin == .menuBar {
+            editorModel.cancelPresetSwitch()
+        }
+    }
+
+    private static func mainMenu() -> NSMenu {
+        let main = NSMenu()
+        let app = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit Desk Layouter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.submenu = appMenu
+        main.addItem(app)
+
+        let edit = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.submenu = editMenu
+        main.addItem(edit)
+        return main
     }
 
     private func showStatusMenu() {

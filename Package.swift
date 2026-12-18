@@ -25,6 +25,7 @@ let package = Package(
                 "AppRootModel.swift", "AppRootView.swift", "SettingsView.swift", "WelcomeTourOverlay.swift",
                 "WhatsNewView.swift", "BundledChangelog.swift", "HoverTooltip.swift", "SceneRender.swift",
                 "UpdateReminderToast.swift", "UpdateReminderUserDriverDelegate.swift",
+                "MenuBarView.swift", "MenuBarDisplayMap.swift",
             ],
             sources: [
                 "SpacesAdapter.swift",

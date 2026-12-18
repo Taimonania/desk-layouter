@@ -168,8 +168,10 @@ struct EditorView: View {
         .confirmationDialog(
             presetSwitchTitle,
             isPresented: Binding(
-                get: { model.pendingPresetSwitch != nil },
-                set: { presenting in if !presenting { model.cancelPresetSwitch() } }
+                get: { model.pendingPresetSwitch?.origin == .editor },
+                set: { presenting in
+                    if !presenting, model.pendingPresetSwitch?.origin == .editor { model.cancelPresetSwitch() }
+                }
             ),
             titleVisibility: .visible,
             presenting: model.pendingPresetSwitch
